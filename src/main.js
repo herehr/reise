@@ -165,13 +165,21 @@ function render() {
 
         <div class="grid">
           <label>
-            Start (Datum/Uhrzeit)
-            <input id="startISO" type="datetime-local" step="300" value="${trip.startISO}" />
+            Start (Datum)
+            <input id="startDate" type="date" value="${splitISO(trip.startISO).date}" />
+          </label>
+          <label>
+            Start (Zeit)
+            <input id="startTime" type="time" value="${splitISO(trip.startISO).hour}:${splitISO(trip.startISO).minute}" />
           </label>
 
           <label>
-            Ende (Datum/Uhrzeit)
-            <input id="endISO" type="datetime-local" step="300" value="${trip.endISO}" />
+            Ende (Datum)
+            <input id="endDate" type="date" value="${splitISO(trip.endISO).date}" />
+          </label>
+          <label>
+            Ende (Zeit)
+            <input id="endTime" type="time" value="${splitISO(trip.endISO).hour}:${splitISO(trip.endISO).minute}" />
           </label>
 
           <div class="quick full">
@@ -389,12 +397,23 @@ function render() {
   });
 
   // ---------- Trip events ----------
-  onChange("#startISO", (el) => {
-    trip.startISO = el.value;
+  onChange("#startDate", (el) => {
+    const { hour, minute } = splitISO(trip.startISO);
+    trip.startISO = buildISO(el.value, hour, minute);
   });
-
-  onChange("#endISO", (el) => {
-    trip.endISO = el.value;
+  onChange("#startTime", (el) => {
+    const { date } = splitISO(trip.startISO);
+    const [hour, minute] = el.value.split(":");
+    trip.startISO = buildISO(date, hour, minute);
+  });
+  onChange("#endDate", (el) => {
+    const { hour, minute } = splitISO(trip.endISO);
+    trip.endISO = buildISO(el.value, hour, minute);
+  });
+  onChange("#endTime", (el) => {
+    const { date } = splitISO(trip.endISO);
+    const [hour, minute] = el.value.split(":");
+    trip.endISO = buildISO(date, hour, minute);
   });
 
   onChange("#country", (el) => {
@@ -486,17 +505,20 @@ function render() {
 
     const rowsHtml = okRows
       .map(
-        (r) => `<tr>
-          <td>${escapeHtml(r.label)}</td>
-          <td>${escapeHtml(r.start)}</td>
-          <td>${escapeHtml(r.end)}</td>
-          <td>${escapeHtml(r.purpose)}</td>
-          <td style="text-align:right">${r.perDiem.toFixed(2)}</td>
-          <td style="text-align:right">${r.nightTotal.toFixed(2)}</td>
-          <td style="text-align:right">${r.lodg.toFixed(2)}</td>
-          <td style="text-align:right">${(r.diff || 0).toFixed(2)}</td>
-          <td style="text-align:right"><b>${r.sum.toFixed(2)}</b></td>
-        </tr>`
+        (r) => {
+          const formatDT = (iso) => escapeHtml(iso.replace("T", "  "));
+          return `<tr>
+            <td>${escapeHtml(r.label)}</td>
+            <td>${formatDT(r.start)}</td>
+            <td>${formatDT(r.end)}</td>
+            <td>${escapeHtml(r.purpose)}</td>
+            <td style="text-align:right">${r.perDiem.toFixed(2)}</td>
+            <td style="text-align:right">${r.nightTotal.toFixed(2)}</td>
+            <td style="text-align:right">${r.lodg.toFixed(2)}</td>
+            <td style="text-align:right">${(r.diff || 0).toFixed(2)}</td>
+            <td style="text-align:right"><b>${r.sum.toFixed(2)}</b></td>
+          </tr>`;
+        }
       )
       .join("");
 
