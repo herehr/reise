@@ -50,7 +50,51 @@ export function splitInto24hChunks(startISO, endISO) {
   return chunks;
 }
 
-export function calcTripPerDiem(startISO, endISO, dailyRate) {
+/**
+ * Counts nights by counting how many local midnights are crossed.
+ * Example:
+ * 2026-01-05 22:00 -> 2026-01-06 06:00  => 1 night
+ * 2026-01-05 22:00 -> 2026-01-07 06:00  => 2 nights
+ */
+export function countNights(startISO, endISO) {
+  const start = new Date(startISO);
+  const end = new Date(endISO);
+
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    throw new Error("Invalid date/time input");
+  }
+  if (end <= start) {
+    throw new Error("End must be after start");
+  }
+
+  // Next local midnight after start
+  const nextMidnight = new Date(start);
+  nextMidnight.setHours(24, 0, 0, 0); // start's next day 00:00 (local)
+
+  let nights = 0;
+  let cursor = nextMidnight;
+
+  // Count each midnight boundary that is <= end
+  // If end is exactly at midnight, it counts as crossed.
+  while (cursor.getTime() <= end.getTime()) {
+    nights += 1;
+    cursor = new Date(cursor.getTime() + MS_24H);
+  }
+
+  return nights;
+}
+
+/**
+ * Trip calculation:
+ * - per diem split into 24h chunks with aliquot logic
+ * - nights counted by midnights crossed (local date change)
+ *
+ * @param {string} startISO
+ * @param {string} endISO
+ * @param {number} dailyRate
+ * @param {number} [nightRate=0]
+ */
+export function calcTripPerDiem(startISO, endISO, dailyRate, nightRate = 0) {
   const chunksRaw = splitInto24hChunks(startISO, endISO);
 
   const chunks = chunksRaw.map((c) => ({
@@ -63,5 +107,18 @@ export function calcTripPerDiem(startISO, endISO, dailyRate) {
   const total = round2(chunks.reduce((sum, c) => sum + c.perDiem, 0));
   const totalHours = round2(chunks.reduce((sum, c) => sum + c.hours, 0));
 
-  return { total, totalHours, chunks };
+  const nights = countNights(startISO, endISO);
+  const nightTotal = round2(nights * (Number(nightRate) || 0));
+
+  return {
+    total,              // per diem total (without night)
+    totalHours,
+    chunks,
+
+    nights,             // number of nights
+    nightRate: Number(nightRate) || 0,
+    nightTotal,
+
+    totalWithNight: round2(total + nightTotal),
+  };
 }

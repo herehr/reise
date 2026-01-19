@@ -61,6 +61,14 @@ select {
   background: white;
 }
 
+/* ✅ NEW: Start/End date + hour + minute layout */
+.timeGrid {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: 2fr 1fr 1fr;
+}
+
 label.checkbox {
   grid-column: 1 / -1;
   display: flex;
@@ -194,6 +202,12 @@ button.danger {
   .grid {
     grid-template-columns: 1fr;
   }
+
+  /* ✅ NEW: stack date/hour/minute on mobile */
+  .timeGrid {
+    grid-template-columns: 1fr;
+  }
+
   label.checkbox {
     padding-top: 0;
   }

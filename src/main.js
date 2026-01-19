@@ -57,6 +57,18 @@ function escapeHtml(s) {
     .replaceAll(">", "&gt;");
 }
 
+function splitISO(iso) {
+  const [datePart, timePart = "00:00"] = String(iso || "").split("T");
+  const [hh = "00", mm = "00"] = timePart.split(":");
+  return { date: datePart, hour: hh, minute: mm };
+}
+
+function buildISO(date, hour, minute) {
+  const hh = String(hour).padStart(2, "0");
+  const mm = String(minute).padStart(2, "0");
+  return `${date}T${hh}:${mm}`;
+}
+
 function computeTripRow(t) {
   const label = `${t.country}${t.variant ? " – " + t.variant : ""}`;
   const rate = getDailyRate(t.country, t.variant);
