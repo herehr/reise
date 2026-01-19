@@ -226,6 +226,7 @@ function render() {
           <label>
             Nächtigung (Rechnung, €)
             <input id="lodgingAmount" type="number" step="0.01" min="0" value="${lodging}" />
+            <span class="muted" style="display:block;font-size:11px;">Bitte nach Änderung speichern, damit der Betrag im PDF erscheint.</span>
           </label>
 
           <label class="checkbox">
@@ -499,6 +500,14 @@ function render() {
 
   // ---------- PDF export (print) ----------
   app.querySelector("#exportPdf")?.addEventListener("click", () => {
+
+    // Ensure the latest lodgingAmount is reflected in the PDF by updating the trip in state.trips if it exists
+    const idx = state.trips.findIndex((t) => t.id === trip.id);
+    if (idx !== -1) {
+      state.trips[idx] = { ...trip };
+      saveState(state);
+    }
+
     const title = "Reisekostenabrechnung";
     const name = escapeHtml(getCurrentUser()?.name || "");
     const today = new Date().toLocaleDateString("de-AT");
