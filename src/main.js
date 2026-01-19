@@ -3,6 +3,7 @@ import "./style.css";
 import { loadState, saveState } from "./reise/storage.js";
 import { calcTripPerDiem } from "./reise/calc.js";
 import { listCountries, listVariants, getDailyRate, getDiffOptional } from "./reise/rates.js";
+import { getLodgingRate } from "./reise/rates.js";
 import { createDefaultTrip, createDefaultUser } from "./reise/state.js";
 
 let state = loadState();
@@ -72,21 +73,26 @@ function buildISO(date, hour, minute) {
 function computeTripRow(t) {
   const label = `${t.country}${t.variant ? " – " + t.variant : ""}`;
   const rate = getDailyRate(t.country, t.variant);
+  const nightRate = getLodgingRate(t.country, t.variant);
 
   let perDiem = 0;
+  let nightTotal = 0;
   try {
-    perDiem = calcTripPerDiem(t.startISO, t.endISO, rate).total;
+    const result = calcTripPerDiem(t.startISO, t.endISO, rate, nightRate);
+    perDiem = result.total;
+    nightTotal = result.nightTotal;
   } catch {
     perDiem = 0;
+    nightTotal = 0;
   }
 
   const lodg = Number(t.lodgingAmount || 0);
   const diffVal = t.country === "AT" ? null : getDiffOptional(t.country, t.variant);
   const diff = t.applyDiff && diffVal ? diffVal : 0;
 
-  const sum = Math.round((perDiem + lodg + diff) * 100) / 100;
+  const sum = Math.round((perDiem + nightTotal + lodg + diff) * 100) / 100;
 
-  return { label, start: t.startISO, end: t.endISO, purpose: t.purpose || "", perDiem, lodg, diff, sum };
+  return { label, start: t.startISO, end: t.endISO, purpose: t.purpose || "", perDiem, nightTotal, lodg, diff, sum };
 }
 
 function render() {
@@ -96,21 +102,23 @@ function render() {
   const variants = trip.country === "AT" ? [] : listVariants(trip.country);
 
   const dailyRate = getDailyRate(trip.country, trip.variant);
+  const nightRate = getLodgingRate(trip.country, trip.variant);
   const diffValue = trip.country === "AT" ? null : getDiffOptional(trip.country, trip.variant);
 
   let calcResult = null;
   let calcError = null;
 
   try {
-    calcResult = calcTripPerDiem(trip.startISO, trip.endISO, dailyRate);
+    calcResult = calcTripPerDiem(trip.startISO, trip.endISO, dailyRate, nightRate);
   } catch (e) {
     calcError = e?.message || String(e);
   }
 
   const totalPerDiem = calcResult ? calcResult.total : 0;
+  const nightTotal = calcResult ? calcResult.nightTotal : 0;
   const lodging = Number(trip.lodgingAmount || 0);
   const diffApplied = trip.applyDiff && diffValue ? diffValue : 0;
-  const grandTotal = Math.round((totalPerDiem + lodging + diffApplied) * 100) / 100;
+  const grandTotal = Math.round((totalPerDiem + nightTotal + lodging + diffApplied) * 100) / 100;
 
   const currentUser = getCurrentUser();
   const userTrips = state.trips.filter((t) => t.userId === currentUserId);
@@ -218,14 +226,15 @@ function render() {
           </label>
         </div>
 
-        <div class="info">
-          <div><b>User:</b> ${escapeHtml(currentUser?.name || "")}</div>
-          <div><b>Tagessatz:</b> ${dailyRate} €</div>
-          <div><b>Tagesgeld:</b> ${totalPerDiem.toFixed(2)} €</div>
-          <div><b>Nächtigung:</b> ${lodging.toFixed(2)} €</div>
-          <div><b>Differenz:</b> ${(diffApplied || 0).toFixed(2)} €</div>
-          <div class="total"><b>Summe:</b> ${grandTotal.toFixed(2)} €</div>
-        </div>
+          <div class="info">
+            <div><b>User:</b> ${escapeHtml(currentUser?.name || "")}</div>
+            <div><b>Tagessatz:</b> ${dailyRate} €</div>
+            <div><b>Tagesgeld:</b> ${totalPerDiem.toFixed(2)} €</div>
+            <div><b>Nächtigungs-Pauschale:</b> ${nightTotal.toFixed(2)} € (${calcResult ? calcResult.nights : 0} Nächte × ${nightRate} €)</div>
+            <div><b>Nächtigung (Rechnung):</b> ${lodging.toFixed(2)} €</div>
+            <div><b>Differenz:</b> ${(diffApplied || 0).toFixed(2)} €</div>
+            <div class="total"><b>Summe:</b> ${grandTotal.toFixed(2)} €</div>
+          </div>
 
         ${
           calcError
@@ -265,7 +274,8 @@ function render() {
 
                           <div class="muted">${escapeHtml(t.purpose || "")}</div>
                           <div class="muted">Diäten: ${r.perDiem.toFixed(2)} €</div>
-                          <div class="muted">Nächtigung: ${r.lodg.toFixed(2)} €</div>
+                          <div class="muted">Nächtigungs-Pauschale: ${r.nightTotal.toFixed(2)} €</div>
+                          <div class="muted">Nächtigung (Rechnung): ${r.lodg.toFixed(2)} €</div>
                           <div class="muted">Differenz: ${(r.diff || 0).toFixed(2)} €</div>
                           <div><b>Summe:</b> ${r.sum.toFixed(2)} €</div>
                         </div>
@@ -482,6 +492,7 @@ function render() {
           <td>${escapeHtml(r.end)}</td>
           <td>${escapeHtml(r.purpose)}</td>
           <td style="text-align:right">${r.perDiem.toFixed(2)}</td>
+          <td style="text-align:right">${r.nightTotal.toFixed(2)}</td>
           <td style="text-align:right">${r.lodg.toFixed(2)}</td>
           <td style="text-align:right">${(r.diff || 0).toFixed(2)}</td>
           <td style="text-align:right"><b>${r.sum.toFixed(2)}</b></td>
@@ -520,7 +531,8 @@ function render() {
         <th>Ende</th>
         <th>Zweck</th>
         <th style="text-align:right">Diäten (€)</th>
-        <th style="text-align:right">Nächtigung (€)</th>
+        <th style="text-align:right">Nächtigungs-Pauschale (€)</th>
+        <th style="text-align:right">Nächtigung (Rechnung) (€)</th>
         <th style="text-align:right">Diff (€)</th>
         <th style="text-align:right">Summe (€)</th>
       </tr>
@@ -530,7 +542,7 @@ function render() {
     </tbody>
     <tfoot>
       <tr>
-        <td colspan="7" style="text-align:right"><b>Gesamt</b></td>
+        <td colspan="8" style="text-align:right"><b>Gesamt</b></td>
         <td style="text-align:right"><b>${okTotal.toFixed(2)}</b></td>
       </tr>
     </tfoot>
