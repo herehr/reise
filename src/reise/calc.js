@@ -51,10 +51,13 @@ export function splitInto24hChunks(startISO, endISO) {
 }
 
 /**
- * Counts nights by counting how many local midnights are crossed.
- * Example:
- * 2026-01-05 22:00 -> 2026-01-06 06:00  => 1 night
- * 2026-01-05 22:00 -> 2026-01-07 06:00  => 2 nights
+ * Zaehlt die ueberschrittenen Mitternachte als Vorschlag fuer die Zahl der
+ * Naechtigungen. Nur ein Vorschlag: ob tatsaechlich genaechtigt wurde, sagt
+ * die Uhrzeit nicht. Wer im Formular eine Zahl eintraegt, hat Vorrang.
+ *
+ * 2026-01-05 22:00 -> 2026-01-06 06:00  => 1
+ * 2026-01-05 22:00 -> 2026-01-07 06:00  => 2
+ * 2026-01-05 20:00 -> 2026-01-06 00:00  => 0 (niemand hat geschlafen)
  */
 export function countNights(startISO, endISO) {
   const start = new Date(startISO);
@@ -74,9 +77,9 @@ export function countNights(startISO, endISO) {
   let nights = 0;
   let cursor = nextMidnight;
 
-  // Count each midnight boundary that is <= end
-  // If end is exactly at midnight, it counts as crossed.
-  while (cursor.getTime() <= end.getTime()) {
+  // Jede Mitternacht, die echt innerhalb der Reise liegt, zaehlt.
+  // Endet die Reise genau um Mitternacht, wurde nicht genaechtigt.
+  while (cursor.getTime() < end.getTime()) {
     nights += 1;
     cursor = new Date(cursor.getTime() + MS_24H);
   }

@@ -1,0 +1,16 @@
+{
+  "name": "reise-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Ablage fuer Reisekostenabrechnungen",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.7.0",
+    "express": "^4.21.2"
+  },
+  "engines": { "node": ">=20" }
+}

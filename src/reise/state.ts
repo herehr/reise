@@ -35,7 +35,15 @@ export function createDefaultTrip(userId) {
 
     purpose: "",
     applyDiff: false, // optional "Differenz-Aufwendungen"
-    lodgingAmount: 0, // Variante A: invoice amount
+
+    // Naechtigung: entweder die Pauschale oder die Rechnung, nie beides.
+    // § 26 Z 4 lit c EStG: die Pauschale gilt, wenn keine hoeheren Kosten
+    // nachgewiesen werden.
+    lodgingMode: "pauschale", // "pauschale" | "rechnung" | "keine"
+    lodgingAmount: 0, // Betrag der Rechnung, nur bei "rechnung" wirksam
+
+    // Zahl der Naechtigungen. null = aus den Zeiten vorschlagen.
+    nights: null,
 
     isOk: false,
     createdAtISO: new Date().toISOString(),

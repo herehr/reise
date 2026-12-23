@@ -5,6 +5,8 @@ import { calcTripPerDiem } from "./reise/calc.js";
 import { listCountries, listVariants, getDailyRate, getDiffOptional } from "./reise/rates.js";
 import { getLodgingRate } from "./reise/rates.js";
 import { createDefaultTrip, createDefaultUser } from "./reise/state.js";
+import { exportCsv, exportJson, parseBackup } from "./reise/exporter.js";
+import * as api from "./reise/api.js";
 
 let state = loadState();
 if (!state.users?.length) state.users = [createDefaultUser("User 1")];
@@ -70,29 +72,67 @@ function buildISO(date, hour, minute) {
   return `${date}T${hh}:${mm}`;
 }
 
+// Naechtigung einer Reise: Pauschale ODER Rechnung, nie beides.
+// § 26 Z 4 lit c EStG - die Pauschale gilt nur, wenn keine hoeheren Kosten
+// nachgewiesen werden. Reisen aus der Zeit davor haben die Felder noch nicht,
+// deshalb wird der Modus aus dem Rechnungsbetrag abgeleitet.
+function lodgingOf(t, autoNights, nightRate) {
+  const rechnung = Number(t.lodgingAmount || 0);
+  const modus = t.lodgingMode || (rechnung > 0 ? "rechnung" : "pauschale");
+  const naechte = Number.isFinite(Number(t.nights)) && t.nights !== null ? Number(t.nights) : autoNights;
+
+  if (modus === "keine") return { modus, naechte, pauschale: 0, rechnung: 0, betrag: 0 };
+  if (modus === "rechnung") {
+    return { modus, naechte, pauschale: 0, rechnung, betrag: round2(rechnung) };
+  }
+  const pauschale = round2(naechte * (Number(nightRate) || 0));
+  return { modus, naechte, pauschale, rechnung: 0, betrag: pauschale };
+}
+
+function round2(n) {
+  return Math.round(n * 100) / 100;
+}
+
 function computeTripRow(t) {
   const label = `${t.country}${t.variant ? " – " + t.variant : ""}`;
   const rate = getDailyRate(t.country, t.variant);
   const nightRate = getLodgingRate(t.country, t.variant);
 
   let perDiem = 0;
-  let nightTotal = 0;
   try {
     const result = calcTripPerDiem(t.startISO, t.endISO, rate, nightRate);
     perDiem = result.total;
-    nightTotal = result.nightTotal;
   } catch {
     perDiem = 0;
-    nightTotal = 0;
   }
 
-  const lodg = Number(t.lodgingAmount || 0);
+  const autoNights = (() => {
+    try {
+      return calcTripPerDiem(t.startISO, t.endISO, rate, nightRate).nights;
+    } catch {
+      return 0;
+    }
+  })();
+
+  const n = lodgingOf(t, autoNights, nightRate);
   const diffVal = t.country === "AT" ? null : getDiffOptional(t.country, t.variant);
   const diff = t.applyDiff && diffVal ? diffVal : 0;
 
-  const sum = Math.round((perDiem + nightTotal + lodg + diff) * 100) / 100;
+  const sum = round2(perDiem + n.betrag + diff);
 
-  return { label, start: t.startISO, end: t.endISO, purpose: t.purpose || "", perDiem, nightTotal, lodg, diff, sum };
+  return {
+    label,
+    start: t.startISO,
+    end: t.endISO,
+    purpose: t.purpose || "",
+    perDiem,
+    nightTotal: n.pauschale,
+    lodg: n.rechnung,
+    nights: n.naechte,
+    lodgingMode: n.modus,
+    diff,
+    sum,
+  };
 }
 
 function render() {
@@ -115,10 +155,11 @@ function render() {
   }
 
   const totalPerDiem = calcResult ? calcResult.total : 0;
-  const nightTotal = calcResult ? calcResult.nightTotal : 0;
+  const autoNights = calcResult ? calcResult.nights : 0;
+  const naechtigung = lodgingOf(trip, autoNights, nightRate);
   const lodging = Number(trip.lodgingAmount || 0);
   const diffApplied = trip.applyDiff && diffValue ? diffValue : 0;
-  const grandTotal = Math.round((totalPerDiem + nightTotal + lodging + diffApplied) * 100) / 100;
+  const grandTotal = round2(totalPerDiem + naechtigung.betrag + diffApplied);
 
   const currentUser = getCurrentUser();
   const userTrips = state.trips.filter((t) => t.userId === currentUserId);
@@ -224,8 +265,28 @@ function render() {
           </label>
 
           <label>
+            Nächtigung
+            <select id="lodgingMode">
+              <option value="pauschale" ${naechtigung.modus === "pauschale" ? "selected" : ""}>Pauschale (${nightRate} € je Nacht)</option>
+              <option value="rechnung" ${naechtigung.modus === "rechnung" ? "selected" : ""}>Rechnung (Beleg)</option>
+              <option value="keine" ${naechtigung.modus === "keine" ? "selected" : ""}>keine Nächtigung</option>
+            </select>
+            <span class="muted" style="display:block;font-size:11px;">Entweder Pauschale oder Beleg – beides zugleich ist nicht zulässig.</span>
+          </label>
+
+          <label>
+            Nächte
+            <input id="nights" type="number" step="1" min="0" value="${naechtigung.naechte}" ${
+              naechtigung.modus === "pauschale" ? "" : "disabled"
+            } />
+            <span class="muted" style="display:block;font-size:11px;">Vorschlag aus den Zeiten: ${autoNights}. Zahl überschreiben, wenn nicht genächtigt wurde.</span>
+          </label>
+
+          <label>
             Nächtigung (Rechnung, €)
-            <input id="lodgingAmount" type="number" step="0.01" min="0" value="${lodging}" />
+            <input id="lodgingAmount" type="number" step="0.01" min="0" value="${lodging}" ${
+              naechtigung.modus === "rechnung" ? "" : "disabled"
+            } />
             <span class="muted" style="display:block;font-size:11px;">Bitte nach Änderung speichern, damit der Betrag im PDF erscheint.</span>
           </label>
 
@@ -239,8 +300,13 @@ function render() {
             <div><b>User:</b> ${escapeHtml(currentUser?.name || "")}</div>
             <div><b>Tagessatz:</b> ${dailyRate} €</div>
             <div><b>Tagesgeld:</b> ${totalPerDiem.toFixed(2)} €</div>
-            <div><b>Nächtigungs-Pauschale:</b> ${nightTotal.toFixed(2)} € (${calcResult ? calcResult.nights : 0} Nächte × ${nightRate} €)</div>
-            <div><b>Nächtigung (Rechnung):</b> ${lodging.toFixed(2)} €</div>
+            <div><b>Nächtigung:</b> ${naechtigung.betrag.toFixed(2)} € ${
+              naechtigung.modus === "pauschale"
+                ? `(${naechtigung.naechte} Nächte × ${nightRate} € Pauschale)`
+                : naechtigung.modus === "rechnung"
+                ? "(laut Beleg)"
+                : "(keine)"
+            }</div>
             <div><b>Differenz:</b> ${(diffApplied || 0).toFixed(2)} €</div>
             <div class="total"><b>Summe:</b> ${grandTotal.toFixed(2)} €</div>
           </div>
@@ -283,8 +349,13 @@ function render() {
 
                           <div class="muted">${escapeHtml(t.purpose || "")}</div>
                           <div class="muted">Diäten: ${r.perDiem.toFixed(2)} €</div>
-                          <div class="muted">Nächtigungs-Pauschale: ${r.nightTotal.toFixed(2)} €</div>
-                          <div class="muted">Nächtigung (Rechnung): ${r.lodg.toFixed(2)} €</div>
+                          <div class="muted">Nächtigung: ${(r.nightTotal + r.lodg).toFixed(2)} € ${
+                            r.lodgingMode === "pauschale"
+                              ? `(${r.nights} × Pauschale)`
+                              : r.lodgingMode === "rechnung"
+                              ? "(Beleg)"
+                              : "(keine)"
+                          }</div>
                           <div class="muted">Differenz: ${(r.diff || 0).toFixed(2)} €</div>
                           <div><b>Summe:</b> ${r.sum.toFixed(2)} €</div>
                         </div>
@@ -306,6 +377,19 @@ function render() {
 
         <div class="actions">
           <button id="exportPdf" ${okRows.length ? "" : "disabled"}>PDF exportieren</button>
+          <button id="exportCsv" ${okRows.length ? "" : "disabled"}>CSV exportieren</button>
+          <button id="exportJson" type="button">Sicherung speichern</button>
+          <button id="importJson" type="button">Sicherung laden</button>
+          <input id="importFile" type="file" accept="application/json,.json" style="display:none" />
+          ${
+            api.serverEingerichtet()
+              ? api.angemeldet()
+                ? `<button id="sendServer" ${okRows.length ? "" : "disabled"}>An Server senden</button>
+                   <button id="syncServer" type="button">Bestand sichern (Server)</button>
+                   <button id="logoutServer" type="button">Token entfernen</button>`
+                : `<button id="loginServer" type="button">Mit Server verbinden</button>`
+              : ""
+          }
         </div>
 
         ${
@@ -333,7 +417,7 @@ function render() {
                           <td>${escapeHtml(r.end)}</td>
                           <td>${escapeHtml(r.purpose)}</td>
                           <td class="num">${r.perDiem.toFixed(2)}</td>
-                          <td class="num">${r.lodg.toFixed(2)}</td>
+                          <td class="num">${(r.nightTotal + r.lodg).toFixed(2)}</td>
                           <td class="num">${(r.diff || 0).toFixed(2)}</td>
                           <td class="num"><b>${r.sum.toFixed(2)}</b></td>
                         </tr>`
@@ -436,6 +520,17 @@ function render() {
     trip.lodgingAmount = Number(el.value || 0);
   });
 
+  onChange("#lodgingMode", (el) => {
+    trip.lodgingMode = el.value;
+    saveState(state);
+    render();
+  });
+
+  onValue("#nights", (el) => {
+    const v = el.value === "" ? null : Math.max(0, Math.round(Number(el.value)));
+    trip.nights = Number.isFinite(v) ? v : null;
+  });
+
   onChange("#applyDiff", (el) => {
     trip.applyDiff = el.checked;
   });
@@ -496,6 +591,109 @@ function render() {
       saveState(state);
       render();
     });
+  });
+
+  // ---------- CSV und Sicherung ----------
+  app.querySelector("#exportCsv")?.addEventListener("click", () => {
+    exportCsv(okRows, getCurrentUser()?.name || "");
+  });
+
+  app.querySelector("#exportJson")?.addEventListener("click", () => {
+    exportJson(state);
+  });
+
+  app.querySelector("#importJson")?.addEventListener("click", () => {
+    app.querySelector("#importFile")?.click();
+  });
+
+  app.querySelector("#importFile")?.addEventListener("change", async (e) => {
+    const datei = e.target.files?.[0];
+    if (!datei) return;
+    try {
+      const geladen = parseBackup(await datei.text());
+      const anzahl = geladen.trips.length;
+      const ok = window.confirm(
+        `Sicherung vom ${datei.name}: ${geladen.users.length} Mitarbeiter, ${anzahl} Reisen.\n\n` +
+          "Der aktuelle Bestand wird dabei ersetzt. Fortfahren?"
+      );
+      if (!ok) return;
+      state = geladen;
+      if (!state.settings) state.settings = { baseCountry: "AT" };
+      saveState(state);
+      currentUserId = state.users[0].id;
+      ui.currentUserId = currentUserId;
+      saveUI(ui);
+      trip = createDefaultTrip(currentUserId);
+      render();
+    } catch (err) {
+      window.alert("Die Datei konnte nicht gelesen werden: " + (err?.message || err));
+    } finally {
+      e.target.value = "";
+    }
+  });
+
+  // ---------- Server ----------
+  app.querySelector("#loginServer")?.addEventListener("click", async () => {
+    const eingabe = window.prompt("Dein persoenliches Token (vom Buero):", "");
+    if (eingabe === null) return;
+    api.setToken(eingabe);
+    if (!api.getToken()) return;
+    try {
+      const vom_server = await api.bestandHolen();
+      if (vom_server && window.confirm("Auf dem Server liegt ein Bestand. Diesen laden und den hiesigen ersetzen?")) {
+        state = vom_server;
+        if (!state.settings) state.settings = { baseCountry: "AT" };
+        saveState(state);
+        currentUserId = state.users[0].id;
+        ui.currentUserId = currentUserId;
+        saveUI(ui);
+        trip = createDefaultTrip(currentUserId);
+      }
+      render();
+    } catch (err) {
+      api.setToken("");
+      window.alert("Verbindung fehlgeschlagen: " + (err?.message || err));
+      render();
+    }
+  });
+
+  app.querySelector("#logoutServer")?.addEventListener("click", () => {
+    if (!window.confirm("Token aus diesem Browser entfernen? Die Daten hier bleiben erhalten.")) return;
+    api.setToken("");
+    render();
+  });
+
+  app.querySelector("#syncServer")?.addEventListener("click", async (e) => {
+    const knopf = e.currentTarget;
+    knopf.disabled = true;
+    try {
+      await api.bestandSichern(state);
+      window.alert("Bestand auf dem Server gesichert.");
+    } catch (err) {
+      window.alert("Sichern fehlgeschlagen: " + (err?.message || err));
+    } finally {
+      knopf.disabled = false;
+    }
+  });
+
+  app.querySelector("#sendServer")?.addEventListener("click", async (e) => {
+    const knopf = e.currentTarget;
+    if (!window.confirm(`${okRows.length} Reisen als Abrechnung einreichen? Danach liegt sie fest beim Buero.`)) return;
+    knopf.disabled = true;
+    try {
+      const antwort = await api.abrechnungEinreichen(okRows);
+      // Der Bestand wandert gleich mit, damit nichts nur lokal haengt.
+      try {
+        await api.bestandSichern(state);
+      } catch {
+        // Die Abrechnung ist das Wichtige; eine misslungene Sicherung blockiert sie nicht.
+      }
+      window.alert(`Abrechnung eingereicht am ${new Date(antwort.eingereicht_am).toLocaleString("de-AT")}.`);
+    } catch (err) {
+      window.alert("Einreichen fehlgeschlagen: " + (err?.message || err));
+    } finally {
+      knopf.disabled = false;
+    }
   });
 
   // ---------- PDF export (print) ----------

@@ -1,0 +1,19 @@
+services:
+  reise-api:
+    build: .
+    container_name: reise-api
+    restart: unless-stopped
+    environment:
+      PORT: 8080
+      DB_FILE: /data/reise.sqlite
+      CORS_ORIGINS: https://reise.bluedrm.com
+      # In .env daneben setzen, nicht hier eintragen.
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?ADMIN_TOKEN fehlt}
+    volumes:
+      - reise-daten:/data
+    ports:
+      # Nur lokal; davor gehoert der Reverse Proxy mit TLS.
+      - "127.0.0.1:8099:8080"
+
+volumes:
+  reise-daten:
